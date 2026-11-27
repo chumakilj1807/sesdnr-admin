@@ -60,6 +60,23 @@ const WRAP_STYLE = `
   pre { white-space: pre-wrap; }
 `
 
+/**
+ * Письмо часто приходит целым документом (<html><head>…<body>…).
+ * Разворачиваем его в содержимое, чтобы наша обёртка (шрифт, цвет, отступы)
+ * реально применялась, но сохраняем <style> из письма.
+ */
+function unwrapDocument(html: string): string {
+  return String(html || '')
+    .replace(/<!doctype[^>]*>/gi, '')
+    .replace(/<head[^>]*>([\s\S]*?)<\/head>/gi, (_m, inner) => {
+      const styles = String(inner).match(/<style[\s\S]*?<\/style>/gi) || []
+      return styles.join('\n')
+    })
+    .replace(/<\/?html[^>]*>/gi, '')
+    .replace(/<\/?body[^>]*>/gi, '')
+    .trim()
+}
+
 export default function MailHtml({ html, baseUrl }: Props) {
   const [height, setHeight] = useState(400)
   const lastHeight = useRef(0)
@@ -70,7 +87,7 @@ export default function MailHtml({ html, baseUrl }: Props) {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
     <style>${WRAP_STYLE}</style>
-  </head><body>${html}</body></html>`
+  </head><body>${unwrapDocument(html)}</body></html>`
 
   const measure = useCallback(() => {
     try { webRef.current?.injectJavaScript(MEASURE_JS) } catch {}
