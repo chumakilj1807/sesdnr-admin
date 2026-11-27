@@ -8,6 +8,8 @@ import {
 } from './db'
 import { notifyNewBooking, notifyNewCall, notifyNewMail, notifyNewMessage } from './notifications'
 import { startChatRing } from './chatRing'
+import { reconcileFollowups } from './bookingFollowup'
+import { useStore } from './store'
 import type { AppSettings, NotifySettings } from './types'
 
 export const BG_TASK = 'XENOM_BG_SYNC'
@@ -30,6 +32,7 @@ TaskManager.defineTask(BG_TASK, async () => {
       calls: savedNotify.calls ?? true,
       mail: savedNotify.mail ?? true,
       chatRing: savedNotify.chatRing ?? true,
+      followup: savedNotify.followup ?? true,
     }
 
     // Bookings — параллельно со всех сайтов
@@ -82,6 +85,16 @@ TaskManager.defineTask(BG_TASK, async () => {
         await notifyNewMail(newMail.length, newMail[0].siteName)
       }
     } catch {}
+
+    // Напоминания «вы выполнили заявку?» — по заявкам в работе > 7 дней
+    if (notify.followup) {
+      try {
+        // В headless-задаче стор может быть ещё не инициализирован —
+        // подтягиваем настройки, чтобы уважать выключатель followup
+        if (!useStore.getState().initialized) await useStore.getState().initSettings()
+        await reconcileFollowups(sites)
+      } catch {}
+    }
 
     return BackgroundFetch.BackgroundFetchResult.NewData
   } catch {

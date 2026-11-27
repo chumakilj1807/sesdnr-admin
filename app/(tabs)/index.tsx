@@ -13,6 +13,8 @@ import BookingCard from '@/components/BookingCard'
 import AppLogo from '@/components/AppLogo'
 import ScreenGradient from '@/components/ScreenGradient'
 import { notifyNewBooking } from '@/lib/notifications'
+import { scheduleFollowup, cancelFollowup } from '@/lib/bookingFollowup'
+import type { Booking } from '@/lib/types'
 
 const FILTERS = [
   { key: 'all', label: 'Все' },
@@ -95,7 +97,24 @@ export default function BookingsScreen() {
     if (!site) return
     updateBooking(id, status)
     await updateBookingLocal(id, status)
-    try { await patchBookingFor(site, id, status) } catch {}
+
+    let serverBooking: Booking | null = null
+    try { serverBooking = await patchBookingFor(site, id, status) } catch {}
+
+    const merged: Booking = {
+      ...b,
+      ...(serverBooking ?? {}),
+      status: (serverBooking?.status as Booking['status']) ?? (status as Booking['status']),
+      siteId: b.siteId,
+      siteName: b.siteName,
+      statusChangedAt: serverBooking?.statusChangedAt ?? new Date().toISOString(),
+    }
+    await upsertBooking(merged)
+
+    // «В работе» → через неделю спросим «вы выполнили заявку?»
+    // любой другой статус → снимаем запланированное напоминание
+    if (merged.status === 'processing') await scheduleFollowup(merged)
+    else await cancelFollowup(merged)
   }
 
   const filtered = bookings

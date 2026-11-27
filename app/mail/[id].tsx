@@ -1,20 +1,63 @@
 import { useCallback, useState } from 'react'
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity, ActivityIndicator, Alert,
+  Image, Modal, Dimensions,
 } from 'react-native'
 import { Feather } from '@expo/vector-icons'
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { C } from '@/constants/Colors'
 import { useStore } from '@/lib/store'
-import { fetchMailDetail, moveMail, setMailBlock } from '@/lib/api'
-import { getMailById, markMailRead, saveMailBody, setMailBoxLocal } from '@/lib/db'
-import type { MailBox, MailDetail } from '@/lib/types'
+import { fetchMailDetail, mailAttachmentUrl, moveMail, setMailBlock } from '@/lib/api'
+import { getMailById, markMailRead, saveMailBody, saveMailMeta, setMailBoxLocal } from '@/lib/db'
+import { attachmentKind, formatBytes, isImageAttachment, openAttachment, saveAttachmentToDevice } from '@/lib/mailFiles'
+import type { MailAttachment, MailBox, MailDetail } from '@/lib/types'
 import ScreenGradient from '@/components/ScreenGradient'
+
+const SCREEN_W = Dimensions.get('window').width
 
 // Извлечь email из "Имя <email@site.ru>" → email@site.ru
 function extractEmail(from: string): string {
   const m = from.match(/<([^>]+)>/)
   return (m ? m[1] : from).trim()
+}
+
+function formatFullDate(iso: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return iso
+  const now = new Date()
+  const sameDay = d.toDateString() === now.toDateString()
+  const yesterday = new Date(now.getTime() - 24 * 3600 * 1000).toDateString() === d.toDateString()
+  const time = d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })
+  if (sameDay) return `сегодня, ${time}`
+  if (yesterday) return `вчера, ${time}`
+  return d.toLocaleString('ru', {
+    day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
+}
+
+function kindIcon(kind: ReturnType<typeof attachmentKind>): any {
+  switch (kind) {
+    case 'image': return 'image'
+    case 'pdf': return 'file-text'
+    case 'word': return 'file-text'
+    case 'excel': return 'grid'
+    case 'powerpoint': return 'monitor'
+    case 'text': return 'align-left'
+    case 'archive': return 'archive'
+    default: return 'paperclip'
+  }
+}
+
+function kindColor(kind: ReturnType<typeof attachmentKind>): string {
+  switch (kind) {
+    case 'image': return '#38BDF8'
+    case 'pdf': return '#F87171'
+    case 'word': return '#60A5FA'
+    case 'excel': return '#34D399'
+    case 'powerpoint': return '#FB923C'
+    default: return C.textSecondary
+  }
 }
 
 export default function MailDetailScreen() {
@@ -24,6 +67,8 @@ export default function MailDetailScreen() {
   const [box, setBox] = useState<MailBox>('inbox')
   const [loadingBody, setLoadingBody] = useState(false)
   const [acting, setActing] = useState(false)
+  const [busyAtt, setBusyAtt] = useState<string | null>(null)
+  const [preview, setPreview] = useState<MailAttachment | null>(null)
   const [error, setError] = useState('')
 
   useFocusEffect(
@@ -40,15 +85,16 @@ export default function MailDetailScreen() {
         }
         await markMailRead(siteId, id)
 
-        // 2) тело письма с сервера
+        // 2) тело письма, настоящая дата и вложения — с сервера
         const site = siteById(siteId)
         if (!site) return
         setLoadingBody(true)
         try {
           const full = await fetchMailDetail(site, id)
           if (cancelled) return
-          setMail(full)
+          setMail({ ...(cached as MailDetail), ...full })
           if (full.body) await saveMailBody(siteId, id, full.body)
+          await saveMailMeta(siteId, id, { date: full.date, attachments: full.attachments })
           setError('')
         } catch {
           if (!cancelled) setError(cached?.body ? '' : 'Не удалось загрузить письмо с сервера')
@@ -67,6 +113,42 @@ export default function MailDetailScreen() {
       pathname: '/mail/compose',
       params: { siteId: mail.siteId, to: mail.from, subject, inReplyTo: mail.id },
     } as any)
+  }
+
+  const openAtt = async (att: MailAttachment) => {
+    if (!mail || busyAtt) return
+    const site = siteById(mail.siteId)
+    if (!site) return
+    setBusyAtt(att.id)
+    try {
+      await openAttachment(site, mail.id, att)
+    } catch (e) {
+      Alert.alert(
+        'Не удалось открыть',
+        'На устройстве нет приложения для этого типа файла. Сохранить файл, чтобы открыть позже?',
+        [
+          { text: 'Отмена', style: 'cancel' },
+          { text: 'Сохранить', onPress: () => { void saveAtt(att) } },
+        ]
+      )
+    } finally {
+      setBusyAtt(null)
+    }
+  }
+
+  const saveAtt = async (att: MailAttachment) => {
+    if (!mail || busyAtt) return
+    const site = siteById(mail.siteId)
+    if (!site) return
+    setBusyAtt(att.id)
+    try {
+      const ok = await saveAttachmentToDevice(site, mail.id, att)
+      if (ok) Alert.alert('Готово', `Файл «${att.name}» сохранён`)
+    } catch (e) {
+      Alert.alert('Ошибка', 'Не удалось сохранить файл. Проверьте связь и свободное место.')
+    } finally {
+      setBusyAtt(null)
+    }
   }
 
   // Перемещение письма между папками (+ блокировка отправителя для спама)
@@ -99,6 +181,11 @@ export default function MailDetailScreen() {
       { text: 'Подтвердить', onPress: () => moveTo(target, blockSender) },
     ])
   }
+
+  const site = mail ? siteById(mail.siteId) : null
+  const attachments = mail?.attachments ?? []
+  const imageAtts = attachments.filter(isImageAttachment)
+  const fileAtts = attachments.filter((a) => !isImageAttachment(a))
 
   return (
     <ScreenGradient style={s.container}>
@@ -146,9 +233,7 @@ export default function MailDetailScreen() {
               </View>
               <View style={s.metaRow}>
                 <Text style={s.metaLbl}>Дата</Text>
-                <Text style={s.metaVal}>
-                  {(() => { try { return new Date(mail.date).toLocaleString('ru') } catch { return mail.date } })()}
-                </Text>
+                <Text style={s.metaVal}>{formatFullDate(mail.date)}</Text>
               </View>
             </View>
 
@@ -160,6 +245,89 @@ export default function MailDetailScreen() {
             ) : (
               <Text style={s.body}>{mail.body || mail.snippet || '(пустое письмо)'}</Text>
             )}
+
+            {attachments.length > 0 ? (
+              <View style={s.attachSection}>
+                <View style={s.attachHeader}>
+                  <Feather name="paperclip" size={13} color={C.textSecondary} />
+                  <Text style={s.attachTitle}>
+                    Вложения · {attachments.length}
+                  </Text>
+                </View>
+
+                {/* Картинки показываем сразу — их видно прямо в письме */}
+                {imageAtts.map((att) => {
+                  const uri = site ? mailAttachmentUrl(site, mail.id, att.id, true) : ''
+                  return (
+                    <TouchableOpacity
+                      key={att.id}
+                      style={s.imageCard}
+                      activeOpacity={0.85}
+                      onPress={() => setPreview(att)}
+                    >
+                      {site ? (
+                        <Image
+                          source={{ uri, headers: { Authorization: `Bearer ${site.token}` } }}
+                          style={s.attachImage}
+                          resizeMode="contain"
+                        />
+                      ) : null}
+                      <View style={s.imageOverlay}>
+                        <Text style={s.imageName} numberOfLines={1}>{att.name}</Text>
+                        <Text style={s.imageSize}>{formatBytes(att.size)}</Text>
+                      </View>
+                      {busyAtt === att.id ? (
+                        <View style={s.imageBusy}><ActivityIndicator color="#fff" /></View>
+                      ) : null}
+                    </TouchableOpacity>
+                  )
+                })}
+
+                {/* PDF / Word / Excel / прочее — карточка с «Открыть» и «Сохранить» */}
+                {fileAtts.map((att) => {
+                  const kind = attachmentKind(att)
+                  const color = kindColor(kind)
+                  const busy = busyAtt === att.id
+                  return (
+                    <View key={att.id} style={s.fileCard}>
+                      <View style={[s.fileIcon, { backgroundColor: `${color}1f`, borderColor: `${color}55` }]}>
+                        <Feather name={kindIcon(kind)} size={18} color={color} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.fileName} numberOfLines={2}>{att.name}</Text>
+                        <Text style={s.fileMeta}>
+                          {kind.toUpperCase()} · {formatBytes(att.size)}
+                        </Text>
+                      </View>
+                      <View style={s.fileActions}>
+                        <TouchableOpacity
+                          style={s.fileBtn}
+                          onPress={() => openAtt(att)}
+                          disabled={busy}
+                          activeOpacity={0.7}
+                        >
+                          {busy ? <ActivityIndicator size="small" color="#38BDF8" /> : (
+                            <>
+                              <Feather name="eye" size={13} color="#38BDF8" />
+                              <Text style={s.fileBtnText}>Открыть</Text>
+                            </>
+                          )}
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={s.fileBtn}
+                          onPress={() => saveAtt(att)}
+                          disabled={busy}
+                          activeOpacity={0.7}
+                        >
+                          <Feather name="download" size={13} color={C.success} />
+                          <Text style={[s.fileBtnText, { color: C.success }]}>Сохранить</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )
+                })}
+              </View>
+            ) : null}
 
             {/* Действия с письмом — зависят от текущей папки */}
             <View style={s.actions}>
@@ -215,6 +383,39 @@ export default function MailDetailScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* Полноэкранный просмотр картинки */}
+      <Modal
+        visible={!!preview}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreview(null)}
+      >
+        <View style={s.previewBackdrop}>
+          <TouchableOpacity style={s.previewClose} onPress={() => setPreview(null)} hitSlop={12}>
+            <Feather name="x" size={24} color="#fff" />
+          </TouchableOpacity>
+          {preview && site && mail ? (
+            <>
+              <Image
+                source={{
+                  uri: mailAttachmentUrl(site, mail.id, preview.id, true),
+                  headers: { Authorization: `Bearer ${site.token}` },
+                }}
+                style={s.previewImage}
+                resizeMode="contain"
+              />
+              <View style={s.previewBar}>
+                <Text style={s.previewName} numberOfLines={1}>{preview.name}</Text>
+                <TouchableOpacity style={s.previewSaveBtn} onPress={() => saveAtt(preview)} activeOpacity={0.8}>
+                  <Feather name="download" size={14} color="#fff" />
+                  <Text style={s.previewSaveText}>Сохранить</Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          ) : null}
+        </View>
+      </Modal>
     </ScreenGradient>
   )
 }
@@ -268,6 +469,48 @@ const s = StyleSheet.create({
   loadingWrap: { alignItems: 'center', paddingTop: 40, gap: 10 },
   loadingText: { color: C.textMuted, fontSize: 13 },
 
+  // ── вложения ──
+  attachSection: { marginTop: 22, gap: 10 },
+  attachHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
+  attachTitle: { fontSize: 12, color: C.textSecondary, fontWeight: '700', letterSpacing: 0.4 },
+
+  imageCard: {
+    borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: C.border,
+    backgroundColor: '#0b1120',
+  },
+  attachImage: { width: '100%', height: Math.min(280, Math.round((SCREEN_W - 40) * 0.62)) },
+  imageOverlay: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    paddingHorizontal: 12, paddingVertical: 8,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  imageName: { flex: 1, fontSize: 12, color: C.text, fontWeight: '600' },
+  imageSize: { fontSize: 11, color: C.textMuted },
+  imageBusy: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+
+  fileCard: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: C.card, borderRadius: 14, borderWidth: 1, borderColor: C.border,
+    padding: 12,
+  },
+  fileIcon: {
+    width: 40, height: 40, borderRadius: 10, borderWidth: 1,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  fileName: { fontSize: 13, color: C.text, fontWeight: '600' },
+  fileMeta: { fontSize: 11, color: C.textMuted, marginTop: 2 },
+  fileActions: { gap: 6 },
+  fileBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    borderWidth: 1, borderColor: C.border, borderRadius: 8,
+    paddingHorizontal: 8, paddingVertical: 5, minWidth: 92,
+  },
+  fileBtnText: { fontSize: 11, fontWeight: '700', color: '#38BDF8' },
+
   actions: { flexDirection: 'row', gap: 8, marginTop: 24, flexWrap: 'wrap' },
   actionBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
@@ -275,4 +518,23 @@ const s = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 9,
   },
   actionText: { fontSize: 13, fontWeight: '700' },
+
+  // ── просмотр картинки ──
+  previewBackdrop: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.94)',
+    alignItems: 'center', justifyContent: 'center', padding: 16,
+  },
+  previewClose: { position: 'absolute', top: 48, right: 20, zIndex: 2 },
+  previewImage: { width: '100%', height: '75%' },
+  previewBar: {
+    position: 'absolute', left: 16, right: 16, bottom: 32,
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+  },
+  previewName: { flex: 1, color: '#fff', fontSize: 13, fontWeight: '600' },
+  previewSaveBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#38BDF8', borderRadius: 10,
+    paddingHorizontal: 12, paddingVertical: 8,
+  },
+  previewSaveText: { color: '#fff', fontSize: 12, fontWeight: '700' },
 })

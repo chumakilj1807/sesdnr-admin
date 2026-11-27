@@ -9,10 +9,19 @@ import { C } from '@/constants/Colors'
 import { useStore } from '@/lib/store'
 import { setupNotifications } from '@/lib/notifications'
 import { stopChatRing, CHAT_RING_OPEN, CHAT_RING_STOP } from '@/lib/chatRing'
+import {
+  applyFollowupAction, reconcileFollowups,
+  FOLLOWUP_DONE, FOLLOWUP_PROGRESS, FOLLOWUP_CANCEL,
+} from '@/lib/bookingFollowup'
 import { registerBackgroundSync } from '@/lib/backgroundTask'
 import { registerPushTokenEverywhere, debugPing } from '@/lib/api'
 
 const FCM_TOKEN_KEY = 'fcm_token_v1'
+const FOLLOWUP_ACTIONS = new Set([FOLLOWUP_DONE, FOLLOWUP_PROGRESS, FOLLOWUP_CANCEL])
+
+// Один и тот же ответ может прийти и через listener, и через getLastNotificationResponseAsync —
+// обрабатываем строго один раз.
+const handledResponses = new Set<string>()
 
 async function saveFcmToken(token: string) {
   try { await SecureStore.setItemAsync(FCM_TOKEN_KEY, token) } catch {}
@@ -26,8 +35,6 @@ async function registerOnAllSites(token: string) {
   const sites = useStore.getState().settings.sites
   if (sites.length === 0 || !token) return
   await registerPushTokenEverywhere(sites, token)
-  // Через текущий single-site fallback не нужно — registerPushTokenEverywhere
-  // дёргает каждый сайт явно по его serverUrl + token.
 }
 
 async function tryGetFcmToken() {
@@ -44,6 +51,27 @@ async function tryGetFcmToken() {
   } catch (e: any) {
     await debugPing('fcm_error', e?.message ?? String(e))
   }
+}
+
+/** Кнопка из шторки по заявке: «Выполнил» / «Ещё выполняется» / «Отменить» */
+async function handleFollowupResponse(response: Notifications.NotificationResponse) {
+  const data = response.notification.request.content.data as any
+  const action = response.actionIdentifier
+  const key = `${response.notification.request.identifier}:${action}`
+  if (handledResponses.has(key)) return
+  handledResponses.add(key)
+
+  // Обычный тап по уведомлению (не по кнопке) — просто открываем заявки
+  if (!FOLLOWUP_ACTIONS.has(action)) {
+    router.push('/(tabs)' as any)
+    return
+  }
+
+  await applyFollowupAction(action, {
+    siteId: data?.siteId,
+    bookingId: data?.bookingId,
+  })
+  router.push('/(tabs)' as any)
 }
 
 export default function RootLayout() {
@@ -72,6 +100,9 @@ export default function RootLayout() {
           await registerOnAllSites(saved)
           await debugPing('fcm_registered_from_cache')
         }
+        // Досрочные напоминания по заявкам «в работе» (если локальное потерялось)
+        const sites = useStore.getState().settings.sites
+        if (sites.length > 0) reconcileFollowups(sites).catch(() => {})
       })
       .catch((e) => debugPing('init_error', e?.message))
 
@@ -88,6 +119,11 @@ export default function RootLayout() {
     responseListener.current = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as any
       const action = response.actionIdentifier
+
+      if (data?.type === 'booking_followup') {
+        handleFollowupResponse(response).catch((e) => debugPing('followup_error', e?.message))
+        return
+      }
 
       // Режим «входящий звонок»: «✕ Отключить» — глушим рингтон, приложение не открываем
       if (action === CHAT_RING_STOP) {
@@ -111,6 +147,17 @@ export default function RootLayout() {
       }
     })
 
+    // Холодный старт: если приложение убили, кнопку из шторки приносит getLastNotificationResponseAsync
+    ;(async () => {
+      try {
+        const last = await Notifications.getLastNotificationResponseAsync()
+        const data = last?.notification?.request?.content?.data as any
+        if (!last || data?.type !== 'booking_followup') return
+        await handleFollowupResponse(last)
+        await Notifications.clearLastNotificationResponseAsync().catch(() => {})
+      } catch {}
+    })()
+
     return () => {
       tokenListener.current?.remove()
       notifListener.current?.remove()
@@ -125,6 +172,9 @@ export default function RootLayout() {
       const saved = await loadFcmToken()
       if (saved && settings.sites.length > 0) {
         await registerOnAllSites(saved)
+      }
+      if (settings.sites.length > 0) {
+        reconcileFollowups(settings.sites).catch(() => {})
       }
     })()
   }, [settings.sites.length, initialized])

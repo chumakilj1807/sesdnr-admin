@@ -75,7 +75,10 @@ export default function BookingCard({ booking: b, onStatusChange }: Props) {
   const theme = STATUS_THEME[b.status] ?? STATUS_THEME.new
   const statusColor = STATUS_COLOR[b.status] ?? C.textMuted
   const isNew = b.status === 'new'
-  const isDone = b.status === 'done' || b.status === 'cancelled'
+  // Сколько дней заявка «в работе» — от этой цифры зависит напоминание через неделю
+  const inProgressDays = b.statusChangedAt
+    ? Math.max(0, Math.floor((Date.now() - Date.parse(b.statusChangedAt)) / 86400000))
+    : null
 
   // Универсальные поля формы: всё непустое из payload, что не показано выше отдельными строками.
   // Заявки с новых сайтов с произвольными полями отображаются без изменений кода.
@@ -179,7 +182,20 @@ export default function BookingCard({ booking: b, onStatusChange }: Props) {
         <View style={s.dateRow}>
           <Feather name="clock" size={11} color={C.textMuted} />
           <Text style={s.date}>{formatDate(b.createdAt)}</Text>
+          {b.status === 'processing' && inProgressDays != null ? (
+            <View style={[s.daysChip, inProgressDays >= 7 && s.daysChipDue]}>
+              <Feather name="activity" size={10} color={inProgressDays >= 7 ? C.warning : C.textMuted} />
+              <Text style={[s.daysText, inProgressDays >= 7 && { color: C.warning }]}>
+                в работе {inProgressDays} дн.
+              </Text>
+            </View>
+          ) : null}
         </View>
+        {b.status === 'processing' && inProgressDays != null && inProgressDays >= 7 ? (
+          <Text style={s.followupHint}>
+            Заявка в работе больше недели — приложение спросит «вы выполнили заявку?»
+          </Text>
+        ) : null}
 
         {/* Раскрытая часть */}
         {expanded && (
@@ -205,18 +221,19 @@ export default function BookingCard({ booking: b, onStatusChange }: Props) {
               <InfoRow key={e.key} icon="tag" label={e.label} value={e.value} />
             ))}
 
-            {!isDone && (
-              <View style={s.actions}>
-                {b.status !== 'processing' && (
-                  <TouchableOpacity
-                    style={[s.actionBtn, { borderColor: `${C.warning}aa`, backgroundColor: `${C.warning}20` }]}
-                    onPress={() => changeStatus('processing', 'В работе')}
-                    activeOpacity={0.7}
-                  >
-                    <Feather name="activity" size={13} color={C.warning} />
-                    <Text style={[s.actionText, { color: C.warning }]}>В работе</Text>
-                  </TouchableOpacity>
-                )}
+            {/* Статусы: доступен любой переход, кроме текущего статуса */}
+            <View style={s.actions}>
+              {b.status !== 'processing' && (
+                <TouchableOpacity
+                  style={[s.actionBtn, { borderColor: `${C.warning}aa`, backgroundColor: `${C.warning}20` }]}
+                  onPress={() => changeStatus('processing', 'В работе')}
+                  activeOpacity={0.7}
+                >
+                  <Feather name="activity" size={13} color={C.warning} />
+                  <Text style={[s.actionText, { color: C.warning }]}>В работе</Text>
+                </TouchableOpacity>
+              )}
+              {b.status !== 'done' && (
                 <TouchableOpacity
                   style={[s.actionBtn, { borderColor: `${C.success}aa`, backgroundColor: `${C.success}20` }]}
                   onPress={() => changeStatus('done', 'Готово')}
@@ -225,6 +242,8 @@ export default function BookingCard({ booking: b, onStatusChange }: Props) {
                   <Feather name="check" size={13} color={C.success} />
                   <Text style={[s.actionText, { color: C.success }]}>Готово</Text>
                 </TouchableOpacity>
+              )}
+              {b.status !== 'cancelled' && (
                 <TouchableOpacity
                   style={[s.actionBtn, { borderColor: `${C.error}aa`, backgroundColor: `${C.error}20` }]}
                   onPress={() => changeStatus('cancelled', 'Отмена')}
@@ -233,22 +252,18 @@ export default function BookingCard({ booking: b, onStatusChange }: Props) {
                   <Feather name="x" size={13} color={C.error} />
                   <Text style={[s.actionText, { color: C.error }]}>Отмена</Text>
                 </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Для завершённых — кнопка вернуть в "новые" */}
-            {isDone && (
-              <View style={s.actions}>
+              )}
+              {b.status !== 'new' && (
                 <TouchableOpacity
                   style={[s.actionBtn, { borderColor: `${C.primary}aa`, backgroundColor: `${C.primary}20` }]}
                   onPress={() => changeStatus('new', 'Новая')}
                   activeOpacity={0.7}
                 >
                   <Feather name="rotate-ccw" size={13} color={C.primary} />
-                  <Text style={[s.actionText, { color: C.primary }]}>Вернуть в новые</Text>
+                  <Text style={[s.actionText, { color: C.primary }]}>В новые</Text>
                 </TouchableOpacity>
-              </View>
-            )}
+              )}
+            </View>
           </View>
         )}
 
@@ -346,8 +361,18 @@ const s = StyleSheet.create({
   },
   phoneCallChipText: { fontSize: 11, fontWeight: '700' },
 
-  dateRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dateRow: { flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
   date: { fontSize: 12, color: C.textMuted },
+  daysChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)',
+    marginLeft: 4,
+  },
+  daysChipDue: { backgroundColor: `${C.warning}18`, borderColor: `${C.warning}66` },
+  daysText: { fontSize: 10, fontWeight: '700', color: C.textMuted },
+  followupHint: { fontSize: 11, color: C.warning, marginTop: 6, lineHeight: 15 },
 
   expanded: { marginTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)', paddingTop: 12 },
 

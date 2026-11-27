@@ -15,6 +15,9 @@ export interface NotifySettings {
   // Режим «входящий звонок»: зацикленная мелодия + sticky-уведомление
   // при новом сообщении в чате, пока оператор не откроет чат
   chatRing: boolean
+  // Через неделю после перевода заявки «в работу» — вопрос в шторке
+  // «Вы выполнили заявку?» с кнопками Выполнил / Ещё выполняется / Отменить
+  followup: boolean
 }
 
 export interface AppSettings {
@@ -38,6 +41,9 @@ export interface Booking {
   status: 'new' | 'processing' | 'done' | 'cancelled'
   notes: string | null
   createdAt: string
+  // Когда статус менялся последний раз (ISO). От него считается напоминание
+  // «вы выполнили заявку?» через неделю после перевода «в работу».
+  statusChangedAt?: string | null
   // С какого сайта пришла заявка — заполняется при агрегации feed
   siteId: string
   siteName: string
@@ -49,18 +55,28 @@ export interface Booking {
 // Папки почты, поддерживаемые bridge-эндпоинтом ?box=
 export type MailBox = 'inbox' | 'sent' | 'drafts' | 'spam' | 'trash'
 
+// Вложение письма. Файл лежит на сервере и скачивается по
+// /api/app/mail/<mailId>/attachment/<attId> с Bearer-токеном.
+export interface MailAttachment {
+  id: string
+  name: string
+  mime: string
+  size: number
+}
+
 export interface MailItem {
   id: string
   from: string
   to: string | null
   subject: string | null
   snippet: string | null
-  date: string // ISO
+  date: string // ISO — настоящая дата письма (не время синхронизации)
   read: boolean
   // В какой папке письмо лежит локально (заполняет слой синка, не API)
   box?: MailBox
   // Тело письма — сервер может отдавать его сразу в списке (черновики)
   body?: string | null
+  attachments?: MailAttachment[]
   siteId: string
   siteName: string
 }

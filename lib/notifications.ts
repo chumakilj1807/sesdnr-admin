@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications'
 import { Platform } from 'react-native'
 import { setupChatRingCategory } from './chatRing'
+import { setupFollowupCategory } from './bookingFollowup'
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -44,10 +45,20 @@ export async function setupNotifications() {
       sound: 'default',
       enableVibrate: true,
     })
+    await Notifications.setNotificationChannelAsync('followups', {
+      name: 'Заявки в работе',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 300, 200, 300],
+      lightColor: '#7C3AED',
+      sound: 'default',
+      enableVibrate: true,
+    })
   }
   const { status } = await Notifications.requestPermissionsAsync()
   // Action-кнопки «Открыть чат» / «Отключить» для режима «входящий звонок»
   await setupChatRingCategory()
+  // Action-кнопки «Выполнил / Ещё выполняется / Отменить» для заявок в работе
+  await setupFollowupCategory()
   return status === 'granted'
 }
 

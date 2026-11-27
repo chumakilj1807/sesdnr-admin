@@ -26,8 +26,10 @@ const BOXES: { key: MailBox; label: string; icon: any }[] = [
 ]
 
 function formatDate(iso: string) {
+  if (!iso) return ''
   try {
     const d = new Date(iso)
+    if (isNaN(d.getTime())) return iso
     const today = new Date()
     const sameDay = d.toDateString() === today.toDateString()
     return d.toLocaleString('ru', sameDay
@@ -313,6 +315,12 @@ export default function MailScreen() {
                 <Feather name="globe" size={10} color={C.textSecondary} />
                 <Text style={s.siteText} numberOfLines={1}>{item.siteName}</Text>
               </View>
+              {item.attachments && item.attachments.length > 0 ? (
+                <View style={s.attachTag}>
+                  <Feather name="paperclip" size={10} color="#38BDF8" />
+                  <Text style={s.attachTagText}>{item.attachments.length}</Text>
+                </View>
+              ) : null}
               {box === 'spam' && (
                 <TouchableOpacity
                   style={s.notSpamBtn}
@@ -498,6 +506,13 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', maxWidth: 200,
   },
   siteText: { color: C.textSecondary, fontSize: 10, fontWeight: '600' },
+  attachTag: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    backgroundColor: 'rgba(56,189,248,0.12)', borderRadius: 6,
+    paddingHorizontal: 6, paddingVertical: 3,
+    borderWidth: 1, borderColor: 'rgba(56,189,248,0.35)',
+  },
+  attachTagText: { color: '#38BDF8', fontSize: 10, fontWeight: '700' },
 
   notSpamBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,

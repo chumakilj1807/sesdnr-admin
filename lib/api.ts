@@ -1,4 +1,6 @@
-import type { Booking, CallEvent, ChatSession, MailBox, MailDetail, MailItem, Message, Site } from './types'
+import type {
+  Booking, CallEvent, ChatSession, MailAttachment, MailBox, MailDetail, MailItem, Message, Site,
+} from './types'
 
 // Глобальный «текущий» — сохранён только для обратной совместимости со старыми
 // местами; новые вызовы принимают `Site` явно
@@ -51,11 +53,52 @@ export const fetchBookingsFor = async (site: Site, since?: string): Promise<Book
   }))
 }
 
-export const patchBookingFor = (site: Site, id: string, status: string, notes?: string) =>
+// resetTimer — «Ещё выполняется» из напоминания: статус не меняется,
+// но сервер заново отсчитывает неделю до следующего вопроса
+export const patchBookingFor = (site: Site, id: string, status: string, notes?: string, resetTimer?: boolean) =>
   req<Booking>(site, `/api/app/bookings/${id}`, {
     method: 'PATCH',
-    body: JSON.stringify({ status, notes }),
+    body: JSON.stringify({ status, notes, ...(resetTimer ? { resetTimer: true } : {}) }),
   })
+
+// Заявки, по которым пора спросить «вы выполнили заявку?» (в работе > 7 дней).
+// Сервер считает от statusChangedAt — приложение по этому списку показывает
+// напоминание с кнопками, даже если локальное уведомление потерялось.
+export const fetchFollowupFor = async (site: Site, days?: number): Promise<Booking[]> => {
+  const raw = await req<(Omit<Booking, 'siteId' | 'siteName' | 'payload'> & {
+    payload?: Record<string, unknown> | null
+    fields?: Record<string, unknown> | null
+  })[]>(
+    site,
+    `/api/app/bookings/followup${days ? `?days=${days}` : ''}`
+  )
+  return raw.map((b) => ({
+    ...b,
+    payload: b.payload ?? b.fields ?? null,
+    siteId: site.id,
+    siteName: site.name,
+  }))
+}
+
+export async function fetchAllFollowup(sites: Site[], days?: number): Promise<{
+  bookings: Booking[]
+  errors: { siteId: string; siteName: string; error: string }[]
+}> {
+  const results = await Promise.allSettled(sites.map((s) => fetchFollowupFor(s, days)))
+  const bookings: Booking[] = []
+  const errors: { siteId: string; siteName: string; error: string }[] = []
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') bookings.push(...r.value)
+    else {
+      errors.push({
+        siteId: sites[i].id,
+        siteName: sites[i].name,
+        error: String((r as PromiseRejectedResult).reason?.message ?? r.reason),
+      })
+    }
+  })
+  return { bookings, errors }
+}
 
 // Агрегатор: одновременно дергаем все сайты, собираем в один список
 export async function fetchAllBookings(sites: Site[]): Promise<{
@@ -166,16 +209,34 @@ export const debugPing = (siteOrStep: Site | string, step?: string, extra?: stri
 //   POST /api/app/mail/send { to, subject, body, site, inReplyTo }
 // Если сервер отдаёт другие имена полей — поправить маппинг тут.
 // Если эндпоинта на сайте нет (404), сайт попадает в `unsupported` агрегатора.
+function mapAttachments(raw: any): MailAttachment[] | undefined {
+  const list: any[] = Array.isArray(raw) ? raw : []
+  const out = list
+    .filter((a) => a && (a.id ?? a.name))
+    .map((a) => ({
+      id: String(a.id ?? ''),
+      name: String(a.name ?? 'файл'),
+      mime: String(a.mime ?? a.contentType ?? 'application/octet-stream'),
+      size: Number(a.size ?? 0) || 0,
+    }))
+  return out.length > 0 ? out : undefined
+}
+
 function mapMail(site: Site, m: any): MailItem {
+  // ВАЖНО: сервер хранит настоящую дату письма в `date`, а время приёма — в `ts`.
+  // Раньше здесь бралось только m.date/createdAt, которых сервер не отдавал,
+  // и подставлялось new Date() — из-за этого дата «менялась» при каждом открытии.
+  const iso = m.date ?? m.ts ?? m.receivedAt ?? m.createdAt ?? null
   return {
     id: String(m.id),
     from: m.from ?? '',
     to: m.to ?? null,
     subject: m.subject ?? null,
     snippet: m.snippet ?? m.preview ?? null,
-    date: m.date ?? m.createdAt ?? new Date().toISOString(),
+    date: typeof iso === 'string' && iso ? iso : '',
     read: !!m.read,
     body: m.body ?? null,
+    attachments: mapAttachments(m.attachments),
     siteId: site.id,
     siteName: site.name,
   }
@@ -193,6 +254,11 @@ export const fetchMailDetail = async (site: Site, id: string): Promise<MailDetai
   const m = await req<any>(site, `/api/app/mail/${encodeURIComponent(id)}`)
   return { ...mapMail(site, m), body: m.body ?? m.text ?? m.html ?? null }
 }
+
+// Прямая ссылка на вложение. Для <Image> и FileSystem.downloadAsync нужен
+// заголовок Authorization — token подставляется на месте вызова.
+export const mailAttachmentUrl = (site: Site, mailId: string, attId: string, inline = false) =>
+  `${site.serverUrl.replace(/\/$/, '')}/api/app/mail/${encodeURIComponent(mailId)}/attachment/${encodeURIComponent(attId)}${inline ? '?inline=1' : ''}`
 
 export const sendMail = (
   site: Site,

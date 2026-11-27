@@ -22,6 +22,7 @@ export async function getDb() {
       status TEXT NOT NULL DEFAULT 'new',
       notes TEXT,
       createdAt TEXT NOT NULL,
+      statusChangedAt TEXT,
       siteId TEXT NOT NULL DEFAULT '',
       siteName TEXT NOT NULL DEFAULT '',
       payload TEXT
@@ -36,6 +37,7 @@ export async function getDb() {
       subject TEXT,
       snippet TEXT,
       body TEXT,
+      attachments TEXT,
       date TEXT NOT NULL,
       read INTEGER NOT NULL DEFAULT 0,
       box TEXT NOT NULL DEFAULT 'inbox',
@@ -81,9 +83,11 @@ export async function getDb() {
   await ensureColumn('bookings', 'siteId', "TEXT NOT NULL DEFAULT ''")
   await ensureColumn('bookings', 'siteName', "TEXT NOT NULL DEFAULT ''")
   await ensureColumn('bookings', 'payload', 'TEXT')
+  await ensureColumn('bookings', 'statusChangedAt', 'TEXT')
   await ensureColumn('chat_sessions', 'siteId', "TEXT NOT NULL DEFAULT ''")
   await ensureColumn('chat_sessions', 'siteName', "TEXT NOT NULL DEFAULT ''")
   await ensureColumn('mail', 'box', "TEXT NOT NULL DEFAULT 'inbox'")
+  await ensureColumn('mail', 'attachments', 'TEXT')
   return _db
 }
 
@@ -122,11 +126,13 @@ export async function upsertBooking(b: Booking) {
   const db = await getDb()
   await db.runAsync(
     `INSERT OR REPLACE INTO bookings
-     (id, type, name, phone, objectType, area, address, date, timeSlot, status, notes, createdAt, siteId, siteName, payload)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     (id, type, name, phone, objectType, area, address, date, timeSlot, status, notes, createdAt,
+      statusChangedAt, siteId, siteName, payload)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [b.id, b.type, b.name ?? null, b.phone, b.objectType ?? null, b.area ?? null,
      b.address ?? null, b.date ?? null, b.timeSlot ?? null, b.status, b.notes ?? null, b.createdAt,
-     b.siteId ?? '', b.siteName ?? '', b.payload ? JSON.stringify(b.payload) : null]
+     b.statusChangedAt ?? null, b.siteId ?? '', b.siteName ?? '',
+     b.payload ? JSON.stringify(b.payload) : null]
   )
 }
 
@@ -150,8 +156,8 @@ export async function getBookingsForSites(siteIds: string[]): Promise<Booking[]>
 export async function updateBookingLocal(id: string, status: string, notes?: string) {
   const db = await getDb()
   await db.runAsync(
-    'UPDATE bookings SET status = ?, notes = COALESCE(?, notes) WHERE id = ?',
-    [status, notes ?? null, id]
+    'UPDATE bookings SET status = ?, statusChangedAt = ?, notes = COALESCE(?, notes) WHERE id = ?',
+    [status, new Date().toISOString(), notes ?? null, id]
   )
 }
 
@@ -203,10 +209,14 @@ export async function getLastMessageId(sessionId: string): Promise<string | null
 type MailRow = {
   id: string; siteId: string; siteName: string; sender: string; recipient: string | null
   subject: string | null; snippet: string | null; body: string | null; date: string; read: number
-  box: string
+  box: string; attachments: string | null
 }
 
 function parseMail(row: MailRow): MailItem & { body: string | null } {
+  let attachments: MailItem['attachments']
+  if (row.attachments) {
+    try { attachments = JSON.parse(row.attachments) } catch {}
+  }
   return {
     id: row.id,
     from: row.sender,
@@ -217,33 +227,60 @@ function parseMail(row: MailRow): MailItem & { body: string | null } {
     date: row.date,
     read: row.read === 1,
     box: (row.box ?? 'inbox') as MailItem['box'],
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
     siteId: row.siteId,
     siteName: row.siteName,
   }
 }
 
-// upsert не затирает read/body/box, если сервер их не прислал:
-// локальная папка (box) авторитетна — сервер мог вернуть письмо в старой папке
+// upsert не затирает read/body/box/вложения, если сервер их не прислал:
+// локальная папка (box) авторитетна — сервер мог вернуть письмо в старой папке.
+// Дата НИКОГДА не сбрасывается на пустую: именно из-за этого раньше «менялась»
+// дата прихода письма при каждом открытии.
 export async function upsertMail(m: MailItem, box = 'inbox') {
   const db = await getDb()
   await db.runAsync(
-    `INSERT INTO mail (id, siteId, siteName, sender, recipient, subject, snippet, body, date, read, box)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO mail (id, siteId, siteName, sender, recipient, subject, snippet, body, attachments, date, read, box)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(siteId, id) DO UPDATE SET
        sender = excluded.sender,
        recipient = excluded.recipient,
        subject = excluded.subject,
-       snippet = excluded.snippet,
-       date = excluded.date,
+       snippet = COALESCE(excluded.snippet, mail.snippet),
+       date = COALESCE(NULLIF(excluded.date, ''), mail.date),
+       attachments = COALESCE(excluded.attachments, mail.attachments),
        body = COALESCE(excluded.body, mail.body)`,
     [m.id, m.siteId, m.siteName, m.from, m.to ?? null, m.subject ?? null,
-     m.snippet ?? null, m.body ?? null, m.date, m.read ? 1 : 0, box]
+     m.snippet ?? null, m.body ?? null,
+     m.attachments && m.attachments.length > 0 ? JSON.stringify(m.attachments) : null,
+     m.date ?? '', m.read ? 1 : 0, box]
   )
 }
 
 export async function saveMailBody(siteId: string, id: string, body: string) {
   const db = await getDb()
   await db.runAsync('UPDATE mail SET body = ? WHERE siteId = ? AND id = ?', [body, siteId, id])
+}
+
+// Сохранить метаданные письма, полученные с сервера (дата + список вложений)
+export async function saveMailMeta(
+  siteId: string,
+  id: string,
+  meta: { date?: string; attachments?: MailItem['attachments'] }
+) {
+  const db = await getDb()
+  await db.runAsync(
+    `UPDATE mail SET
+       date = COALESCE(NULLIF(?, ''), date),
+       attachments = COALESCE(?, attachments)
+     WHERE siteId = ? AND id = ?`,
+    [
+      meta.date ?? '',
+      meta.attachments && meta.attachments.length > 0 ? JSON.stringify(meta.attachments) : null,
+      siteId,
+      id,
+    ]
+  )
 }
 
 // box задан — только эта папка; не задан — все письма (для статистики)
