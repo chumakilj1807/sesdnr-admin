@@ -252,7 +252,11 @@ export const fetchMailFor = async (site: Site, box: MailBox = 'inbox', since?: s
 
 export const fetchMailDetail = async (site: Site, id: string): Promise<MailDetail> => {
   const m = await req<any>(site, `/api/app/mail/${encodeURIComponent(id)}`)
-  return { ...mapMail(site, m), body: m.body ?? m.text ?? m.html ?? null }
+  return {
+    ...mapMail(site, m),
+    body: m.body ?? m.text ?? null,
+    html: m.html ?? null,
+  }
 }
 
 // Прямая ссылка на вложение. Для <Image> и FileSystem.downloadAsync нужен

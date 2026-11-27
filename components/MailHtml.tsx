@@ -1,0 +1,128 @@
+import { useCallback, useRef, useState } from 'react'
+import { View, StyleSheet, Linking } from 'react-native'
+import { WebView } from 'react-native-webview'
+
+// HTML-письмо: показываем как настоящий e-mail — со стилями, картинками,
+// ссылками и кнопками. Клик по ссылке открывается в браузере.
+// Высота WebView подгоняется под содержимое, чтобы скроллился внешний ScrollView.
+
+interface Props {
+  html: string
+  baseUrl: string
+}
+
+// Меряем высоту документа и отдаём её в RN
+const MEASURE_JS = `
+(function () {
+  function send() {
+    try {
+      var h = Math.max(
+        document.body ? document.body.scrollHeight : 0,
+        document.documentElement ? document.documentElement.scrollHeight : 0
+      );
+      if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(String(h));
+    } catch (e) {}
+  }
+  window.addEventListener('load', function () { setTimeout(send, 60); setTimeout(send, 400); });
+  setTimeout(send, 120);
+  setTimeout(send, 900);
+  try {
+    new MutationObserver(send).observe(document.body, { subtree: true, childList: true, attributes: true });
+  } catch (e) {}
+  true;
+})();
+`
+
+const WRAP_STYLE = `
+  html, body {
+    margin: 0; padding: 0; background: transparent;
+    color: #E8EEF9; font-size: 15px; line-height: 1.55;
+    font-family: -apple-system, Roboto, "Segoe UI", Arial, sans-serif;
+    word-wrap: break-word; overflow-wrap: break-word;
+  }
+  body { padding: 0; }
+  a { color: #38BDF8; text-decoration: underline; }
+  img { max-width: 100% !important; height: auto !important; border: 0; }
+  table { max-width: 100% !important; border-collapse: collapse; }
+  td, th { max-width: 100% !important; }
+  * { max-width: 100% !important; box-sizing: border-box; }
+  blockquote { border-left: 3px solid #2A3A55; margin: 8px 0; padding-left: 10px; color: #9FB0C8; }
+  h1, h2, h3 { font-size: 1.15em; margin: 12px 0 6px; }
+  pre { white-space: pre-wrap; }
+`
+
+export default function MailHtml({ html, baseUrl }: Props) {
+  const [height, setHeight] = useState(400)
+  const lastHeight = useRef(0)
+  const webRef = useRef<WebView>(null)
+  const initialLoad = useRef(true)
+
+  const doc = `<!DOCTYPE html><html><head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <style>${WRAP_STYLE}</style>
+  </head><body>${html}</body></html>`
+
+  const measure = useCallback(() => {
+    try { webRef.current?.injectJavaScript(MEASURE_JS) } catch {}
+  }, [])
+
+  const onMessage = useCallback((event: any) => {
+    const h = parseInt(String(event?.nativeEvent?.data ?? ''), 10)
+    if (!Number.isFinite(h) || h < 40) return
+    // Небольшие колебания игнорируем, чтобы не было «дрожания» высоты
+    if (Math.abs(h - lastHeight.current) > 6) {
+      lastHeight.current = h
+      setHeight(Math.min(h + 4, 30000))
+    }
+  }, [])
+
+  const onShouldStartLoadWithRequest = useCallback(
+    (request: any) => {
+      const url: string = request?.url ?? ''
+      // Первая загрузка самого письма (и редиректы внутри baseUrl)
+      if (initialLoad.current) {
+        initialLoad.current = false
+        return true
+      }
+      if (!url || url === 'about:blank' || url.startsWith('about:') || url.startsWith('data:') || url.startsWith('file:')) {
+        return true
+      }
+      // Ссылки и кнопки в письме — во внешний браузер / почту / телефон
+      if (/^(https?:|mailto:|tel:)/i.test(url)) {
+        Linking.openURL(url).catch(() => {})
+      }
+      return false
+    },
+    []
+  )
+
+  return (
+    <View style={[s.wrap, { height }]}>
+      <WebView
+        ref={webRef}
+        originWhitelist={['*']}
+        source={{ html: doc, baseUrl }}
+        style={s.web}
+        containerStyle={s.web}
+        scrollEnabled={false}
+        javaScriptEnabled
+        domStorageEnabled={false}
+        setSupportMultipleWindows={false}
+        onMessage={onMessage}
+        injectedJavaScript={MEASURE_JS}
+        onLoadEnd={measure}
+        onShouldStartLoadWithRequest={onShouldStartLoadWithRequest}
+        androidLayerType="software"
+        allowFileAccess={false}
+        allowFileAccessFromFileURLs={false}
+        allowUniversalAccessFromFileURLs={false}
+      />
+    </View>
+  )
+}
+
+const s = StyleSheet.create({
+  wrap: { width: '100%', overflow: 'hidden' },
+  web: { flex: 1, backgroundColor: 'transparent' },
+})

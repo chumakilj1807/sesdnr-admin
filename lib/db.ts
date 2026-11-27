@@ -37,6 +37,7 @@ export async function getDb() {
       subject TEXT,
       snippet TEXT,
       body TEXT,
+      html TEXT,
       attachments TEXT,
       date TEXT NOT NULL,
       read INTEGER NOT NULL DEFAULT 0,
@@ -88,6 +89,7 @@ export async function getDb() {
   await ensureColumn('chat_sessions', 'siteName', "TEXT NOT NULL DEFAULT ''")
   await ensureColumn('mail', 'box', "TEXT NOT NULL DEFAULT 'inbox'")
   await ensureColumn('mail', 'attachments', 'TEXT')
+  await ensureColumn('mail', 'html', 'TEXT')
   return _db
 }
 
@@ -208,11 +210,12 @@ export async function getLastMessageId(sessionId: string): Promise<string | null
 // ── Mail ─────────────────────────────────────────────────────────────────────
 type MailRow = {
   id: string; siteId: string; siteName: string; sender: string; recipient: string | null
-  subject: string | null; snippet: string | null; body: string | null; date: string; read: number
+  subject: string | null; snippet: string | null; body: string | null; html: string | null
+  date: string; read: number
   box: string; attachments: string | null
 }
 
-function parseMail(row: MailRow): MailItem & { body: string | null } {
+function parseMail(row: MailRow): MailItem & { body: string | null; html: string | null } {
   let attachments: MailItem['attachments']
   if (row.attachments) {
     try { attachments = JSON.parse(row.attachments) } catch {}
@@ -224,6 +227,7 @@ function parseMail(row: MailRow): MailItem & { body: string | null } {
     subject: row.subject,
     snippet: row.snippet,
     body: row.body,
+    html: row.html ?? null,
     date: row.date,
     read: row.read === 1,
     box: (row.box ?? 'inbox') as MailItem['box'],
@@ -281,6 +285,12 @@ export async function saveMailMeta(
       id,
     ]
   )
+}
+
+// HTML-версию кэшируем, чтобы письмо открывалось и без сети
+export async function saveMailHtml(siteId: string, id: string, html: string) {
+  const db = await getDb()
+  await db.runAsync('UPDATE mail SET html = ? WHERE siteId = ? AND id = ?', [html, siteId, id])
 }
 
 // box задан — только эта папка; не задан — все письма (для статистики)

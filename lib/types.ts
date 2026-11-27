@@ -76,6 +76,8 @@ export interface MailItem {
   box?: MailBox
   // Тело письма — сервер может отдавать его сразу в списке (черновики)
   body?: string | null
+  // HTML-версия письма (только в детальном ответе). Ссылки/кнопки кликабельны.
+  html?: string | null
   attachments?: MailAttachment[]
   siteId: string
   siteName: string

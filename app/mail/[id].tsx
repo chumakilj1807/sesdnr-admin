@@ -8,10 +8,11 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { C } from '@/constants/Colors'
 import { useStore } from '@/lib/store'
 import { fetchMailDetail, mailAttachmentUrl, moveMail, setMailBlock } from '@/lib/api'
-import { getMailById, markMailRead, saveMailBody, saveMailMeta, setMailBoxLocal } from '@/lib/db'
+import { getMailById, markMailRead, saveMailBody, saveMailHtml, saveMailMeta, setMailBoxLocal } from '@/lib/db'
 import { attachmentKind, formatBytes, isImageAttachment, openAttachment, saveAttachmentToDevice } from '@/lib/mailFiles'
 import type { MailAttachment, MailBox, MailDetail } from '@/lib/types'
 import ScreenGradient from '@/components/ScreenGradient'
+import MailHtml from '@/components/MailHtml'
 
 const SCREEN_W = Dimensions.get('window').width
 
@@ -69,6 +70,7 @@ export default function MailDetailScreen() {
   const [acting, setActing] = useState(false)
   const [busyAtt, setBusyAtt] = useState<string | null>(null)
   const [preview, setPreview] = useState<MailAttachment | null>(null)
+  const [view, setView] = useState<'html' | 'text'>('html')
   const [error, setError] = useState('')
 
   useFocusEffect(
@@ -94,7 +96,9 @@ export default function MailDetailScreen() {
           if (cancelled) return
           setMail({ ...(cached as MailDetail), ...full })
           if (full.body) await saveMailBody(siteId, id, full.body)
+          if (full.html) await saveMailHtml(siteId, id, full.html)
           await saveMailMeta(siteId, id, { date: full.date, attachments: full.attachments })
+          if (!full.html) setView('text')
           setError('')
         } catch {
           if (!cancelled) setError(cached?.body ? '' : 'Не удалось загрузить письмо с сервера')
@@ -237,13 +241,37 @@ export default function MailDetailScreen() {
               </View>
             </View>
 
-            {loadingBody && !mail.body ? (
+            {loadingBody && !mail.body && !mail.html ? (
               <View style={s.loadingWrap}>
                 <ActivityIndicator color="#38BDF8" />
                 <Text style={s.loadingText}>Загружаем письмо…</Text>
               </View>
+            ) : mail.html && view === 'html' ? (
+              <>
+                <MailHtml html={mail.html} baseUrl={site?.serverUrl ?? 'https://sesdnr.ru'} />
+                <TouchableOpacity
+                  style={s.viewToggle}
+                  onPress={() => setView('text')}
+                  activeOpacity={0.7}
+                >
+                  <Feather name="align-left" size={12} color={C.textMuted} />
+                  <Text style={s.viewToggleText}>Показать текстом</Text>
+                </TouchableOpacity>
+              </>
             ) : (
-              <Text style={s.body}>{mail.body || mail.snippet || '(пустое письмо)'}</Text>
+              <>
+                <Text style={s.body}>{mail.body || mail.snippet || '(пустое письмо)'}</Text>
+                {mail.html ? (
+                  <TouchableOpacity
+                    style={s.viewToggle}
+                    onPress={() => setView('html')}
+                    activeOpacity={0.7}
+                  >
+                    <Feather name="layout" size={12} color={C.textMuted} />
+                    <Text style={s.viewToggleText}>Показать как письмо</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </>
             )}
 
             {attachments.length > 0 ? (
@@ -466,6 +494,13 @@ const s = StyleSheet.create({
   siteText: { color: C.textSecondary, fontSize: 11, fontWeight: '600' },
 
   body: { fontSize: 15, color: C.text, lineHeight: 23 },
+  viewToggle: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    alignSelf: 'flex-start', marginTop: 12,
+    borderWidth: 1, borderColor: C.border, borderRadius: 8,
+    paddingHorizontal: 10, paddingVertical: 6,
+  },
+  viewToggleText: { fontSize: 11, color: C.textMuted, fontWeight: '600' },
   loadingWrap: { alignItems: 'center', paddingTop: 40, gap: 10 },
   loadingText: { color: C.textMuted, fontSize: 13 },
 
