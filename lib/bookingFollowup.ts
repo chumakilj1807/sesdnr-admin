@@ -228,6 +228,8 @@ export async function applyFollowupAction(
     await upsertBooking(merged)
     useStore.getState().updateBooking(bookingId, status)
     await cancelFollowup({ id: bookingId, siteId })
+    // Убираем уведомление из шторки — вопрос уже отвечен
+    await Notifications.dismissNotificationAsync(followupNotifId(siteId, bookingId)).catch(() => {})
 
     if (status === 'processing') {
       // «Ещё выполняется» — сервер уже сбросил отсчёт, переносим вопрос на неделю

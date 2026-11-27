@@ -112,8 +112,10 @@ export default function BookingsScreen() {
     await upsertBooking(merged)
 
     // «В работе» → через неделю спросим «вы выполнили заявку?»
-    // любой другой статус → снимаем запланированное напоминание
-    if (merged.status === 'processing') await scheduleFollowup(merged)
+    // любой другой статус → снимаем запланированное напоминание.
+    // Планируем только если сервер подтвердил смену статуса: у чужих сайтов
+    // может не быть этого эндпоинта, и тогда напоминание было бы «мёртвым».
+    if (merged.status === 'processing' && serverBooking) await scheduleFollowup(merged)
     else await cancelFollowup(merged)
   }
 
