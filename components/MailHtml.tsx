@@ -84,7 +84,9 @@ export default function MailHtml({ html, baseUrl }: Props) {
   const [height, setHeight] = useState(400)
   const lastHeight = useRef(0)
   const webRef = useRef<WebView>(null)
-  const initialLoad = useRef(true)
+  // Пока документ письма не загрузился — разрешаем навигацию (это сама загрузка).
+  // После первой загрузки любой переход — это клик по ссылке/кнопке в письме.
+  const loadedOnce = useRef(false)
 
   const doc = `<!DOCTYPE html><html><head>
     <meta charset="utf-8">
@@ -106,25 +108,21 @@ export default function MailHtml({ html, baseUrl }: Props) {
     }
   }, [])
 
-  const onShouldStartLoadWithRequest = useCallback(
-    (request: any) => {
-      const url: string = request?.url ?? ''
-      // Первая загрузка самого письма (и редиректы внутри baseUrl)
-      if (initialLoad.current) {
-        initialLoad.current = false
-        return true
-      }
-      if (!url || url === 'about:blank' || url.startsWith('about:') || url.startsWith('data:') || url.startsWith('file:')) {
-        return true
-      }
-      // Ссылки и кнопки в письме — во внешний браузер / почту / телефон
-      if (/^(https?:|mailto:|tel:)/i.test(url)) {
-        Linking.openURL(url).catch(() => {})
-      }
-      return false
-    },
-    []
-  )
+  const onLoadEnd = useCallback(() => {
+    loadedOnce.current = true
+    measure()
+  }, [measure])
+
+  const onShouldStartLoadWithRequest = useCallback((request: any) => {
+    const url: string = request?.url ?? ''
+    if (!loadedOnce.current) return true // первичная загрузка самого письма
+    if (!url || url.startsWith('about:') || url.startsWith('data:') || url.startsWith('file:')) return true
+    // Ссылки и кнопки в письме — во внешний браузер / почту / телефон
+    if (/^(https?:|mailto:|tel:)/i.test(url)) {
+      Linking.openURL(url).catch(() => {})
+    }
+    return false
+  }, [])
 
   return (
     <View style={[s.wrap, { height, backgroundColor: '#ffffff' }]}>
@@ -136,11 +134,11 @@ export default function MailHtml({ html, baseUrl }: Props) {
         containerStyle={s.web}
         scrollEnabled={false}
         javaScriptEnabled
-        domStorageEnabled={false}
+        domStorageEnabled
         setSupportMultipleWindows={false}
         onMessage={onMessage}
         injectedJavaScript={MEASURE_JS}
-        onLoadEnd={measure}
+        onLoadEnd={onLoadEnd}
         onShouldStartLoadWithRequest={onShouldStartLoadWithRequest}
         allowFileAccess={false}
         allowFileAccessFromFileURLs={false}
