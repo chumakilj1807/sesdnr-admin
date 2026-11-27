@@ -24,8 +24,16 @@ const MEASURE_JS = `
     } catch (e) {}
   }
   window.addEventListener('load', function () { setTimeout(send, 60); setTimeout(send, 400); });
+  // Картинки грузятся позже — пересчитываем высоту после каждой
+  try {
+    Array.prototype.forEach.call(document.images || [], function (img) {
+      img.addEventListener('load', send);
+      img.addEventListener('error', send);
+    });
+  } catch (e) {}
   setTimeout(send, 120);
   setTimeout(send, 900);
+  setTimeout(send, 2500);
   try {
     new MutationObserver(send).observe(document.body, { subtree: true, childList: true, attributes: true });
   } catch (e) {}
@@ -35,19 +43,20 @@ const MEASURE_JS = `
 
 const WRAP_STYLE = `
   html, body {
-    margin: 0; padding: 0; background: transparent;
-    color: #E8EEF9; font-size: 15px; line-height: 1.55;
+    margin: 0; padding: 0;
+    background: #ffffff;
+    color: #111111; font-size: 15px; line-height: 1.55;
     font-family: -apple-system, Roboto, "Segoe UI", Arial, sans-serif;
     word-wrap: break-word; overflow-wrap: break-word;
   }
-  body { padding: 0; }
-  a { color: #38BDF8; text-decoration: underline; }
+  body { padding: 12px; }
+  a { color: #0b6bcb; text-decoration: underline; }
   img { max-width: 100% !important; height: auto !important; border: 0; }
   table { max-width: 100% !important; border-collapse: collapse; }
   td, th { max-width: 100% !important; }
   * { max-width: 100% !important; box-sizing: border-box; }
-  blockquote { border-left: 3px solid #2A3A55; margin: 8px 0; padding-left: 10px; color: #9FB0C8; }
-  h1, h2, h3 { font-size: 1.15em; margin: 12px 0 6px; }
+  blockquote { border-left: 3px solid #d0d7e2; margin: 8px 0; padding-left: 10px; color: #555; }
+  h1, h2, h3 { font-size: 1.15em; margin: 12px 0 6px; color: #111; }
   pre { white-space: pre-wrap; }
 `
 
@@ -98,7 +107,7 @@ export default function MailHtml({ html, baseUrl }: Props) {
   )
 
   return (
-    <View style={[s.wrap, { height }]}>
+    <View style={[s.wrap, { height, backgroundColor: '#ffffff' }]}>
       <WebView
         ref={webRef}
         originWhitelist={['*']}
@@ -113,7 +122,6 @@ export default function MailHtml({ html, baseUrl }: Props) {
         injectedJavaScript={MEASURE_JS}
         onLoadEnd={measure}
         onShouldStartLoadWithRequest={onShouldStartLoadWithRequest}
-        androidLayerType="software"
         allowFileAccess={false}
         allowFileAccessFromFileURLs={false}
         allowUniversalAccessFromFileURLs={false}
@@ -123,6 +131,6 @@ export default function MailHtml({ html, baseUrl }: Props) {
 }
 
 const s = StyleSheet.create({
-  wrap: { width: '100%', overflow: 'hidden' },
-  web: { flex: 1, backgroundColor: 'transparent' },
+  wrap: { width: '100%', overflow: 'hidden', borderRadius: 12 },
+  web: { flex: 1, backgroundColor: '#ffffff' },
 })
