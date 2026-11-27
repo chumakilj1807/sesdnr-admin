@@ -34,6 +34,9 @@ const MEASURE_JS = `
   setTimeout(send, 120);
   setTimeout(send, 900);
   setTimeout(send, 2500);
+  // Письма с таблицами/шрифтами «дорастают» постепенно — опрашиваем ещё ~8 секунд
+  var n = 0;
+  var iv = setInterval(function () { send(); if (++n > 14) clearInterval(iv); }, 600);
   try {
     new MutationObserver(send).observe(document.body, { subtree: true, childList: true, attributes: true });
   } catch (e) {}
