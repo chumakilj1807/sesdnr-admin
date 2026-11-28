@@ -25,8 +25,8 @@ function toCp1251Bytes(value: string): number[] | null {
   return out
 }
 
-/** Строгий UTF-8 декодер: null, если последовательность битая */
-function decodeUtf8(bytes: number[]): string | null {
+/** UTF-8 декодер; при битой последовательности возвращает то, что успел раскодировать */
+function decodeUtf8(bytes: number[]): { text: string; valid: boolean } {
   const out: string[] = []
   let i = 0
   while (i < bytes.length) {
@@ -37,18 +37,18 @@ function decodeUtf8(bytes: number[]): string | null {
     if ((b0 & 0xe0) === 0xc0) { need = 1; cp = b0 & 0x1f }
     else if ((b0 & 0xf0) === 0xe0) { need = 2; cp = b0 & 0x0f }
     else if ((b0 & 0xf8) === 0xf0) { need = 3; cp = b0 & 0x07 }
-    else return null
-    if (i + need >= bytes.length) return null
+    else return { text: out.join(''), valid: false }
+    if (i + need >= bytes.length) return { text: out.join(''), valid: false }
     for (let k = 1; k <= need; k++) {
       const b = bytes[i + k]
-      if ((b & 0xc0) !== 0x80) return null
+      if ((b & 0xc0) !== 0x80) return { text: out.join(''), valid: false }
       cp = (cp << 6) | (b & 0x3f)
     }
-    if (cp > 0x10ffff) return null
+    if (cp > 0x10ffff) return { text: out.join(''), valid: false }
     out.push(String.fromCodePoint(cp))
     i += need + 1
   }
-  return out.join('')
+  return { text: out.join(''), valid: true }
 }
 
 /** Похоже ли на «UTF-8 прочитанный как CP1251» */
@@ -75,12 +75,19 @@ export function repairText(value: string | null | undefined): string {
   if (!looksLikeMojibake(s)) return s
   const bytes = toCp1251Bytes(s)
   if (!bytes) return s
-  const decoded = decodeUtf8(bytes)
+  const { text: decoded, valid } = decodeUtf8(bytes)
   if (!decoded) return s
-  // результат должен быть осмысленным: есть кириллица, нет «заменителей»
+  // обрезанная строка (сниппет) может закончиться на середине символа — это нормально,
+  // но если раскодировалось совсем мало, значит это не кракозябры
+  if (!valid && decoded.length < s.length * 0.4) return s
   if (!CYRILLIC.test(decoded) || decoded.includes('\uFFFD')) return s
   if (decoded.length < s.length * 0.4) return s
   return decoded
+}
+
+/** Быстрая проверка «в строке остались кракозябры» — для сниппетов */
+export function isProbablyGarbled(value: string | null | undefined): boolean {
+  return !!value && looksLikeMojibake(String(value))
 }
 
 /** Починить поля письма (subject/snippet/body/html/from/to) */

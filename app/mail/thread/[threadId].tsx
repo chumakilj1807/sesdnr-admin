@@ -279,7 +279,7 @@ const s = StyleSheet.create({
 
   routeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, flexWrap: 'wrap' },
   routeLabel: { fontSize: 10, color: C.textMuted, textTransform: 'uppercase', letterSpacing: 0.3 },
-  routeValue: { fontSize: 12, color: C.textSecondary, fontWeight: '600', flexShrink: 1, maxWidth: 120 },
+  routeValue: { fontSize: 12, color: C.textSecondary, fontWeight: '600', flexShrink: 1, maxWidth: 170 },
 
   preview: { fontSize: 13, color: C.textMuted, marginTop: 8, lineHeight: 18 },
   body: { fontSize: 14, color: C.text, lineHeight: 21 },

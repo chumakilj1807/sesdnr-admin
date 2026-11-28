@@ -1,7 +1,7 @@
 import type {
   Booking, CallEvent, ChatSession, MailAttachment, MailBox, MailDetail, MailItem, Message, Site,
 } from './types'
-import { repairMailFields } from './textFix'
+import { repairMailFields, isProbablyGarbled } from './textFix'
 
 // Глобальный «текущий» — сохранён только для обратной совместимости со старыми
 // местами; новые вызовы принимают `Site` явно
@@ -246,7 +246,12 @@ function mapMail(site: Site, m: any): MailItem {
   }
   // У части сайтов (старая версия сервера) текст письма приходит в CP1251-кракозябрах —
   // чиним на клиенте, чтобы письмо читалось нормально
-  return repairMailFields(raw)
+  const fixed = repairMailFields(raw)
+  // сниппет мог обрезаться на середине символа и не починиться — берём начало тела
+  if (isProbablyGarbled(fixed.snippet) && fixed.body) {
+    return { ...fixed, snippet: String(fixed.body).replace(/\s+/g, ' ').trim().slice(0, 120) }
+  }
+  return fixed
 }
 
 export const fetchMailFor = async (site: Site, box: MailBox = 'inbox', since?: string): Promise<MailItem[]> => {

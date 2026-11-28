@@ -287,7 +287,7 @@ export default function SettingsScreen() {
         </View>
         <View style={s.infoRow}>
           <Text style={s.infoLbl}>Версия</Text>
-          <Text style={s.infoVal}>1.3.7</Text>
+          <Text style={s.infoVal}>1.3.8</Text>
         </View>
       </View>
       </ScrollView>
