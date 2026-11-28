@@ -206,6 +206,10 @@ export default function RootLayout() {
               options={{ headerShown: false, presentation: 'card' }}
             />
             <Stack.Screen
+              name="mail/thread/[threadId]"
+              options={{ headerShown: false, presentation: 'card' }}
+            />
+            <Stack.Screen
               name="mail/compose"
               options={{ headerShown: false, presentation: 'card' }}
             />

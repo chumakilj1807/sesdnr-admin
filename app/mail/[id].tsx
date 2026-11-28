@@ -10,6 +10,7 @@ import { useStore } from '@/lib/store'
 import { fetchMailDetail, mailAttachmentUrl, moveMail, setMailBlock } from '@/lib/api'
 import { getMailById, markMailRead, saveMailBody, saveMailHtml, saveMailMeta, setMailBoxLocal } from '@/lib/db'
 import { attachmentKind, formatBytes, isImageAttachment, openAttachment, saveAttachmentToDevice } from '@/lib/mailFiles'
+import { threadIdOf } from '@/lib/threads'
 import type { MailAttachment, MailBox, MailDetail } from '@/lib/types'
 import ScreenGradient from '@/components/ScreenGradient'
 import MailHtml from '@/components/MailHtml'
@@ -359,6 +360,19 @@ export default function MailDetailScreen() {
 
             {/* Действия с письмом — зависят от текущей папки */}
             <View style={s.actions}>
+              <TouchableOpacity
+                style={[s.actionBtn, { borderColor: `${C.primary}aa`, backgroundColor: C.primaryDim }]}
+                onPress={() =>
+                  router.push({
+                    pathname: '/mail/thread/[threadId]',
+                    params: { threadId: threadIdOf(mail), siteId: mail.siteId },
+                  } as any)
+                }
+                activeOpacity={0.7}
+              >
+                <Feather name="message-square" size={13} color={C.primary} />
+                <Text style={[s.actionText, { color: C.primary }]}>Вся переписка</Text>
+              </TouchableOpacity>
               {box === 'inbox' && (
                 <TouchableOpacity
                   style={[s.actionBtn, { borderColor: `${C.warning}aa`, backgroundColor: `${C.warning}15` }]}

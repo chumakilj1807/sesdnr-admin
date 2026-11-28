@@ -79,6 +79,10 @@ export interface MailItem {
   // HTML-версия письма (только в детальном ответе). Ссылки/кнопки кликабельны.
   html?: string | null
   attachments?: MailAttachment[]
+  // Переписка: сервер считает threadId; вложенные ответы группируются в один тред
+  threadId?: string | null
+  inReplyTo?: string | null
+  references?: string | null
   siteId: string
   siteName: string
 }

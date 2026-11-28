@@ -1,6 +1,7 @@
 import type {
   Booking, CallEvent, ChatSession, MailAttachment, MailBox, MailDetail, MailItem, Message, Site,
 } from './types'
+import { repairMailFields } from './textFix'
 
 // Глобальный «текущий» — сохранён только для обратной совместимости со старыми
 // местами; новые вызовы принимают `Site` явно
@@ -227,7 +228,7 @@ function mapMail(site: Site, m: any): MailItem {
   // Раньше здесь бралось только m.date/createdAt, которых сервер не отдавал,
   // и подставлялось new Date() — из-за этого дата «менялась» при каждом открытии.
   const iso = m.date ?? m.ts ?? m.receivedAt ?? m.createdAt ?? null
-  return {
+  const raw: MailItem = {
     id: String(m.id),
     from: m.from ?? '',
     to: m.to ?? null,
@@ -237,9 +238,15 @@ function mapMail(site: Site, m: any): MailItem {
     read: !!m.read,
     body: m.body ?? null,
     attachments: mapAttachments(m.attachments),
+    threadId: m.threadId ?? null,
+    inReplyTo: m.inReplyTo ?? null,
+    references: m.references ?? null,
     siteId: site.id,
     siteName: site.name,
   }
+  // У части сайтов (старая версия сервера) текст письма приходит в CP1251-кракозябрах —
+  // чиним на клиенте, чтобы письмо читалось нормально
+  return repairMailFields(raw)
 }
 
 export const fetchMailFor = async (site: Site, box: MailBox = 'inbox', since?: string): Promise<MailItem[]> => {
@@ -252,11 +259,12 @@ export const fetchMailFor = async (site: Site, box: MailBox = 'inbox', since?: s
 
 export const fetchMailDetail = async (site: Site, id: string): Promise<MailDetail> => {
   const m = await req<any>(site, `/api/app/mail/${encodeURIComponent(id)}`)
-  return {
-    ...mapMail(site, m),
+  const mapped = mapMail(site, m)
+  return repairMailFields({
+    ...mapped,
     body: m.body ?? m.text ?? null,
     html: m.html ?? null,
-  }
+  }) as MailDetail
 }
 
 // Прямая ссылка на вложение. Для <Image> и FileSystem.downloadAsync нужен

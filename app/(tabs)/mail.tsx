@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   View, Text, FlatList, StyleSheet, RefreshControl, TouchableOpacity,
   Modal, ScrollView, Alert,
@@ -14,6 +14,7 @@ import {
 import { getMail, setMailBoxLocal, upsertMail } from '@/lib/db'
 import { notifyNewMail } from '@/lib/notifications'
 import type { MailBox, MailItem, Site } from '@/lib/types'
+import { authorLabel, buildThreads, emailOf as emailOfThread, type MailThread } from '@/lib/threads'
 import AppLogo from '@/components/AppLogo'
 import ScreenGradient from '@/components/ScreenGradient'
 
@@ -185,6 +186,102 @@ export default function MailScreen() {
   // Список с учётом фильтра по сайту
   const filteredMails = siteFilter === 'all' ? mails : mails.filter(m => m.siteId === siteFilter)
 
+  // Переписки: письма группируются в треды (последнее письмо сверху, старые — внутри)
+  const threads = useMemo(() => buildThreads(filteredMails), [filteredMails])
+  const draftsMode = box === 'drafts'
+  const listData: any[] = draftsMode ? filteredMails : threads
+
+  const openThread = (t: MailThread) => {
+    router.push({
+      pathname: '/mail/thread/[threadId]',
+      params: { threadId: t.id, siteId: t.siteId },
+    } as any)
+  }
+
+  const renderThreadRow = (t: MailThread) => {
+    const latest = t.latest
+    const mine = t.lastMine
+    const partner = mine
+      ? (emailOfThread(latest.to) || latest.to || 'получателю')
+      : (emailOfThread(latest.from) || latest.from || 'отправитель')
+    const hasUnread = t.unread > 0
+    const atts = latest.attachments?.length ?? 0
+    return (
+      <TouchableOpacity
+        style={[s.mailCard, hasUnread && s.mailCardUnread]}
+        onPress={() => openThread(t)}
+        activeOpacity={0.75}
+      >
+        <View style={s.mailTop}>
+          {hasUnread ? <View style={s.unreadDot} /> : null}
+          <View style={[s.dirArrow, mine ? s.dirMine : s.dirTheirs]}>
+            <Feather name={mine ? 'arrow-up-right' : 'arrow-down-left'} size={9} color={mine ? '#38BDF8' : C.success} />
+          </View>
+          <Text style={[s.mailFrom, hasUnread && s.mailFromUnread]} numberOfLines={1}>
+            {mine ? `Вы → ${partner}` : `${partner}`}
+          </Text>
+          <Text style={s.mailDate}>{formatDate(latest.date)}</Text>
+        </View>
+        <Text style={[s.mailSubject, hasUnread && s.mailFromUnread]} numberOfLines={1}>
+          {latest.subject || '(без темы)'}
+        </Text>
+        {latest.snippet ? (
+          <Text style={s.mailSnippet} numberOfLines={2}>{latest.snippet}</Text>
+        ) : null}
+        <View style={s.mailBottom}>
+          <View style={s.siteTag}>
+            <Feather name="globe" size={10} color={C.textSecondary} />
+            <Text style={s.siteText} numberOfLines={1}>{latest.siteName}</Text>
+          </View>
+          {t.count > 1 ? (
+            <View style={s.threadTag}>
+              <Feather name="message-square" size={10} color="#38BDF8" />
+              <Text style={s.threadTagText}>{t.count}</Text>
+            </View>
+          ) : null}
+          {atts > 0 ? (
+            <View style={s.attachTag}>
+              <Feather name="paperclip" size={10} color="#38BDF8" />
+              <Text style={s.attachTagText}>{atts}</Text>
+            </View>
+          ) : null}
+        </View>
+      </TouchableOpacity>
+    )
+  }
+
+  const renderDraftRow = (item: MailItem) => (
+    <TouchableOpacity
+      style={[s.mailCard, !item.read && s.mailCardUnread]}
+      onPress={() => openMail(item)}
+      activeOpacity={0.75}
+    >
+      <View style={s.mailTop}>
+        {!item.read && <View style={s.unreadDot} />}
+        <Text style={[s.mailFrom, !item.read && s.mailFromUnread]} numberOfLines={1}>
+          {item.to ? `Кому: ${item.to}` : 'Без получателя'}
+        </Text>
+        <Text style={s.mailDate}>{formatDate(item.date)}</Text>
+      </View>
+      <Text style={[s.mailSubject, !item.read && s.mailFromUnread]} numberOfLines={1}>
+        {item.subject || '(без темы)'}
+      </Text>
+      {item.snippet ? (
+        <Text style={s.mailSnippet} numberOfLines={2}>{item.snippet}</Text>
+      ) : null}
+      <View style={s.mailBottom}>
+        <View style={s.siteTag}>
+          <Feather name="globe" size={10} color={C.textSecondary} />
+          <Text style={s.siteText} numberOfLines={1}>{item.siteName}</Text>
+        </View>
+        <View style={s.draftHint}>
+          <Feather name="edit" size={11} color={C.textMuted} />
+          <Text style={s.draftHintText}>открыть в редакторе</Text>
+        </View>
+      </View>
+    </TouchableOpacity>
+  )
+
   return (
     <ScreenGradient style={s.container}>
       <View style={s.header}>
@@ -287,60 +384,11 @@ export default function MailScreen() {
       )}
 
       <FlatList
-        data={filteredMails}
-        keyExtractor={(item) => `${item.siteId}:${item.id}`}
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            style={[s.mailCard, !item.read && s.mailCardUnread]}
-            onPress={() => openMail(item)}
-            activeOpacity={0.75}
-          >
-            <View style={s.mailTop}>
-              {!item.read && <View style={s.unreadDot} />}
-              <Text style={[s.mailFrom, !item.read && s.mailFromUnread]} numberOfLines={1}>
-                {box === 'sent' || box === 'drafts'
-                  ? (item.to ? `Кому: ${item.to}` : 'Без получателя')
-                  : (item.from || 'Неизвестный отправитель')}
-              </Text>
-              <Text style={s.mailDate}>{formatDate(item.date)}</Text>
-            </View>
-            <Text style={[s.mailSubject, !item.read && s.mailFromUnread]} numberOfLines={1}>
-              {item.subject || '(без темы)'}
-            </Text>
-            {item.snippet ? (
-              <Text style={s.mailSnippet} numberOfLines={2}>{item.snippet}</Text>
-            ) : null}
-            <View style={s.mailBottom}>
-              <View style={s.siteTag}>
-                <Feather name="globe" size={10} color={C.textSecondary} />
-                <Text style={s.siteText} numberOfLines={1}>{item.siteName}</Text>
-              </View>
-              {item.attachments && item.attachments.length > 0 ? (
-                <View style={s.attachTag}>
-                  <Feather name="paperclip" size={10} color="#38BDF8" />
-                  <Text style={s.attachTagText}>{item.attachments.length}</Text>
-                </View>
-              ) : null}
-              {box === 'spam' && (
-                <TouchableOpacity
-                  style={s.notSpamBtn}
-                  onPress={() => notSpam(item)}
-                  activeOpacity={0.7}
-                  hitSlop={6}
-                >
-                  <Feather name="check-circle" size={12} color={C.success} />
-                  <Text style={s.notSpamText}>Не спам</Text>
-                </TouchableOpacity>
-              )}
-              {box === 'drafts' && (
-                <View style={s.draftHint}>
-                  <Feather name="edit" size={11} color={C.textMuted} />
-                  <Text style={s.draftHintText}>открыть в редакторе</Text>
-                </View>
-              )}
-            </View>
-          </TouchableOpacity>
-        )}
+        data={listData}
+        keyExtractor={(item: any) =>
+          draftsMode ? `${item.siteId}:${item.id}` : `th:${item.siteId}:${item.id}`}
+        renderItem={({ item }: any) =>
+          draftsMode ? renderDraftRow(item as MailItem) : renderThreadRow(item as MailThread)}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={C.primary} />}
         contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
         ListEmptyComponent={
@@ -513,6 +561,18 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: 'rgba(56,189,248,0.35)',
   },
   attachTagText: { color: '#38BDF8', fontSize: 10, fontWeight: '700' },
+  dirArrow: {
+    width: 16, height: 16, borderRadius: 8, alignItems: 'center', justifyContent: 'center',
+  },
+  dirMine: { backgroundColor: 'rgba(56,189,248,0.14)' },
+  dirTheirs: { backgroundColor: 'rgba(52,211,153,0.14)' },
+  threadTag: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    backgroundColor: 'rgba(56,189,248,0.10)', borderRadius: 6,
+    paddingHorizontal: 6, paddingVertical: 3,
+    borderWidth: 1, borderColor: 'rgba(56,189,248,0.28)',
+  },
+  threadTagText: { color: '#38BDF8', fontSize: 10, fontWeight: '700' },
 
   notSpamBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,

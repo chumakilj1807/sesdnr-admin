@@ -39,6 +39,7 @@ export async function getDb() {
       body TEXT,
       html TEXT,
       attachments TEXT,
+      threadId TEXT,
       date TEXT NOT NULL,
       read INTEGER NOT NULL DEFAULT 0,
       box TEXT NOT NULL DEFAULT 'inbox',
@@ -90,6 +91,7 @@ export async function getDb() {
   await ensureColumn('mail', 'box', "TEXT NOT NULL DEFAULT 'inbox'")
   await ensureColumn('mail', 'attachments', 'TEXT')
   await ensureColumn('mail', 'html', 'TEXT')
+  await ensureColumn('mail', 'threadId', 'TEXT')
   return _db
 }
 
@@ -212,7 +214,7 @@ type MailRow = {
   id: string; siteId: string; siteName: string; sender: string; recipient: string | null
   subject: string | null; snippet: string | null; body: string | null; html: string | null
   date: string; read: number
-  box: string; attachments: string | null
+  box: string; attachments: string | null; threadId: string | null
 }
 
 function parseMail(row: MailRow): MailItem & { body: string | null; html: string | null } {
@@ -231,6 +233,7 @@ function parseMail(row: MailRow): MailItem & { body: string | null; html: string
     date: row.date,
     read: row.read === 1,
     box: (row.box ?? 'inbox') as MailItem['box'],
+    threadId: row.threadId ?? null,
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
     siteId: row.siteId,
     siteName: row.siteName,
@@ -244,8 +247,8 @@ function parseMail(row: MailRow): MailItem & { body: string | null; html: string
 export async function upsertMail(m: MailItem, box = 'inbox') {
   const db = await getDb()
   await db.runAsync(
-    `INSERT INTO mail (id, siteId, siteName, sender, recipient, subject, snippet, body, attachments, date, read, box)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO mail (id, siteId, siteName, sender, recipient, subject, snippet, body, attachments, threadId, date, read, box)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(siteId, id) DO UPDATE SET
        sender = excluded.sender,
        recipient = excluded.recipient,
@@ -253,10 +256,12 @@ export async function upsertMail(m: MailItem, box = 'inbox') {
        snippet = COALESCE(excluded.snippet, mail.snippet),
        date = COALESCE(NULLIF(excluded.date, ''), mail.date),
        attachments = COALESCE(excluded.attachments, mail.attachments),
+       threadId = COALESCE(excluded.threadId, mail.threadId),
        body = COALESCE(excluded.body, mail.body)`,
     [m.id, m.siteId, m.siteName, m.from, m.to ?? null, m.subject ?? null,
      m.snippet ?? null, m.body ?? null,
      m.attachments && m.attachments.length > 0 ? JSON.stringify(m.attachments) : null,
+     m.threadId ?? null,
      m.date ?? '', m.read ? 1 : 0, box]
   )
 }
